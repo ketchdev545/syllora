@@ -1,7 +1,4 @@
 import type { Metadata, Viewport } from 'next';
-import '@fontsource/instrument-serif/400.css';
-import '@fontsource/instrument-serif/400-italic.css';
-import '@fontsource-variable/instrument-sans/wght.css';
 import './globals.css';
 
 export const metadata: Metadata = {
@@ -17,7 +14,11 @@ export const viewport: Viewport = {
   themeColor: '#fbf8f3',
 };
 
-export default function RootLayout({ children }: { children: React.ReactNode }) {
+export default function RootLayout({
+  children,
+}: {
+  children: React.ReactNode;
+}) {
   return (
     <html lang="fr">
       <body>{children}</body>

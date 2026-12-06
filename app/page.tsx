@@ -4,15 +4,33 @@ import { FormEvent, Fragment, useCallback, useEffect, useRef, useState } from 'r
 import { GREETINGS, LANGS, LANG_CODES, isLang, type LangCode } from './lib/languages';
 import type { Lesson, Phrase } from './lib/lesson';
 import {
+  bestVoiceIsBasic,
+  getPreferredVoice,
   hasVoiceFor,
   isAppleBrowser,
+  listVoices,
   pickMime,
+  previewVoice,
+  setPreferredVoice,
   speakQueue,
   srCtor,
   stopSpeech,
   type SRInstance,
   type SpeechItem,
+  type VoiceLang,
 } from './lib/speech';
+import {
+  GOALS,
+  LEVELS,
+  TONES,
+  TONE_PHRASES,
+  isGoal,
+  isLevel,
+  type Goal,
+  type Level,
+  type Tone,
+} from './lib/profile';
+import type { Quota, QuotaBucket } from './lib/quota';
 import {
   align,
   evaluate,
@@ -41,7 +59,8 @@ type Turn =
   | { role: 'assistant'; lesson: Lesson; raw: string };
 
 type Drill = { index: number; word: string; full: string; attempts: number; heard: string | null; done: boolean };
-type Settings = { speakFr: boolean; autoListen: boolean; interrupt: boolean };
+type Settings = { speakFr: boolean; autoListen: boolean; interrupt: boolean; tone: Tone };
+type Profile = { level: Level | null; goal: Goal | null };
 
 type Listener = {
   id: number;
@@ -70,11 +89,16 @@ type Listener = {
   drilled: string | null;
 };
 
-const DEFAULT_SETTINGS: Settings = { speakFr: true, autoListen: true, interrupt: true };
+const DEFAULT_SETTINGS: Settings = { speakFr: true, autoListen: true, interrupt: true, tone: 'direct' };
+const DEFAULT_PROFILE: Profile = { level: null, goal: null };
 
-const PRAISE = ['Très bien.', 'Voilà, c’est ça.', 'Parfait.', 'Exactement.', 'Joli.'];
-const CUTS = ['Attends, attends.', 'Stop, une seconde.', 'Hop, je t’arrête.', 'Pardon, je t’arrête.'];
-const SOFT = ['Presque.', 'Pas tout à fait.', 'Un mot accroche.'];
+const SAMPLES: Record<VoiceLang, string> = {
+  fr: 'Bonjour, je suis Lucia.',
+  nl: 'Goedendag, ik ben Lucia.',
+  it: 'Ciao, sono Lucia.',
+  en: 'Hello, I am Lucia.',
+};
+
 const pick = (list: string[]) => list[Math.floor(Math.random() * list.length)];
 
 /* ------------------------------------------------------------------ */
@@ -99,9 +123,14 @@ export default function Home() {
   const [voiceOk, setVoiceOk] = useState<boolean | null>(null);
   const [liveSupported, setLiveSupported] = useState(true);
   const [carnet, setCarnet] = useState(false);
+  const [profile, setProfile] = useState<Profile>(DEFAULT_PROFILE);
+  const [quota, setQuota] = useState<Quota | null>(null);
+  const [now, setNow] = useState(0);
+  const [, setVoiceTick] = useState(0);
 
   const langRef = useRef<LangCode>('nl');
   const settingsRef = useRef<Settings>(DEFAULT_SETTINGS);
+  const profileRef = useRef<Profile>(DEFAULT_PROFILE);
   const turnsRef = useRef<Turn[]>([]);
   const sessionRef = useRef(0);
   const flowRef = useRef(0);
@@ -115,6 +144,7 @@ export default function Home() {
   const srBrokenRef = useRef(false);
 
   const getLevel = useCallback(() => levelRef.current, []);
+  const tp = () => TONE_PHRASES[settingsRef.current.tone];
 
   /* ----- préférences ----- */
 
@@ -124,6 +154,11 @@ export default function Home() {
       if (s) setSettings({ ...DEFAULT_SETTINGS, ...JSON.parse(s) });
       const l = localStorage.getItem('lucia:lang');
       if (isLang(l)) setLang(l);
+      const pr = localStorage.getItem('lucia:profile');
+      if (pr) {
+        const o = JSON.parse(pr) as { level?: unknown; goal?: unknown };
+        setProfile({ level: isLevel(o.level) ? o.level : null, goal: isGoal(o.goal) ? o.goal : null });
+      }
     } catch {
       /* ignore */
     }
@@ -138,6 +173,40 @@ export default function Home() {
       /* ignore */
     }
   }, [settings]);
+
+  useEffect(() => {
+    profileRef.current = profile;
+    try {
+      localStorage.setItem('lucia:profile', JSON.stringify(profile));
+    } catch {
+      /* ignore */
+    }
+  }, [profile]);
+
+  // Quota IA : on rafraîchit à l'ouverture des réglages, et on fait avancer le compte à rebours.
+  useEffect(() => {
+    if (!sheet) return;
+    setNow(Date.now());
+    const t = window.setInterval(() => setNow(Date.now()), 1000);
+    return () => window.clearInterval(t);
+  }, [sheet]);
+
+  useEffect(() => {
+    if (!sheet) return;
+    if (quota && Date.now() - quota.at < 30_000) return;
+    let off = false;
+    fetch('/api/quota')
+      .then((r) => r.json())
+      .then((d: { quota?: Quota }) => {
+        if (!off && d.quota) setQuota(d.quota);
+      })
+      .catch(() => {
+        /* ignore */
+      });
+    return () => {
+      off = true;
+    };
+  }, [sheet]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     langRef.current = lang;
@@ -157,6 +226,7 @@ export default function Home() {
     const check = () => {
       const r = hasVoiceFor(lang);
       if (r !== null) setVoiceOk(r);
+      setVoiceTick((n) => n + 1);
     };
     check();
     synth.addEventListener('voiceschanged', check);
@@ -226,12 +296,15 @@ export default function Home() {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         lang: langRef.current,
+        tone: settingsRef.current.tone,
+        level: profileRef.current.level,
+        goal: profileRef.current.goal,
         messages: history.map((h) => ({ role: h.role, content: h.raw })),
       }),
     }).then(async (res) => {
       const data = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(data.error || 'Erreur du serveur.');
-      return data as { lesson: Lesson; raw: string };
+      return data as { lesson: Lesson; raw: string; quota?: Quota };
     });
     const settled = request.then(
       (v) => ({ ok: true as const, v }),
@@ -248,6 +321,7 @@ export default function Home() {
       const r = await settled;
       if (sid !== sessionRef.current || fid !== flowRef.current) return;
       if (!r.ok) throw r.e;
+      if (r.v.quota) setQuota(r.v.quota);
       commit([...history, { role: 'assistant', lesson: r.v.lesson, raw: r.v.raw }]);
       await afterLesson(r.v.lesson, sid);
     } catch (e) {
@@ -291,7 +365,7 @@ export default function Home() {
     setPhase('speaking');
     const L = langRef.current;
     await speakQueue([
-      { text: pick(live ? CUTS : SOFT), lang: 'fr', rate: 1.05 },
+      { text: pick(live ? tp().cuts : tp().soft), lang: 'fr', rate: 1.05 },
       { text: 'Écoute le mot.', lang: 'fr', rate: 1 },
       { text: word, lang: L, rate: 0.5 },
       { text: word, lang: L, rate: 0.8 },
@@ -306,7 +380,7 @@ export default function Home() {
     setDrill(null);
     await send(
       `[Événement] Difficulté : l’élève n’arrive pas à dire « ${word} » dans « ${full} ». Le mot entendu est « ${heardWord || 'rien de net'} ». Donne un conseil d’articulation concret, une version syllabée lente, puis fais répéter.`,
-      { hidden: true, preface: [{ text: 'On va regarder ça ensemble.', lang: 'fr', rate: 1 }] },
+      { hidden: true, preface: [{ text: tp().escalate, lang: 'fr', rate: 1 }] },
     );
   }
 
@@ -317,7 +391,7 @@ export default function Home() {
     const ev = drilledWord
       ? `[Événement] Répétition réussie : « ${target} » (après reprise du mot « ${drilledWord} »).`
       : `[Événement] Répétition réussie : « ${target} ».`;
-    await send(ev, { hidden: true, preface: [{ text: pick(PRAISE), lang: 'fr', rate: 1 }] });
+    await send(ev, { hidden: true, preface: [{ text: pick(tp().praise), lang: 'fr', rate: 1 }] });
   }
 
   async function handleHeard(text: string, L: Listener) {
@@ -361,7 +435,7 @@ export default function Home() {
       setDrill(done);
       setPhase('speaking');
       await speakQueue([
-        { text: pick(PRAISE), lang: 'fr', rate: 1 },
+        { text: pick(tp().praise), lang: 'fr', rate: 1 },
         { text: 'Maintenant, la phrase entière.', lang: 'fr', rate: 1 },
       ]);
       if (sid !== sessionRef.current || fid !== flowRef.current) return;
@@ -383,7 +457,7 @@ export default function Home() {
     setPhase('speaking');
     const L2 = langRef.current;
     await speakQueue([
-      { text: attempts === 1 ? 'Presque. Plus lentement, écoute.' : 'Encore une fois. Écoute bien.', lang: 'fr', rate: 1 },
+      { text: attempts === 1 ? tp().retry1 : tp().retry2, lang: 'fr', rate: 1 },
       { text: d.word, lang: L2, rate: 0.45 },
       { text: 'À toi.', lang: 'fr', rate: 1 },
     ]);
@@ -758,6 +832,22 @@ export default function Home() {
     drillCountRef.current = new Map();
     setPassedCount(0);
     const g = GREETINGS[code];
+    const prof = profileRef.current;
+    if (prof.level) {
+      // Niveau donné d'avance : Lucia démarre directement la leçon, sans questions.
+      commit([]);
+      const lv = LEVELS.find((x) => x.code === prof.level);
+      const gl = GOALS.find((x) => x.code === prof.goal);
+      await send(
+        `[Événement] Début du cours. L’élève a déjà indiqué son niveau : ${lv?.label ?? prof.level} (${lv?.desc ?? ''})${gl ? ` et son objectif : ${gl.label.toLowerCase()}` : ''}. Ne pose aucune question de niveau : commence directement la première leçon à ce niveau.`,
+        { hidden: true },
+      );
+      if (sid !== sessionRef.current) return;
+      if (!turnsRef.current.some((t) => t.role === 'assistant')) {
+        commit([...turnsRef.current, { role: 'assistant', lesson: g, raw: JSON.stringify(g) }]);
+      }
+      return;
+    }
     commit([{ role: 'assistant', lesson: g, raw: JSON.stringify(g) }]);
     await afterLesson(g, sid);
   }
@@ -955,6 +1045,54 @@ export default function Home() {
                 <span className="lang-dot" aria-hidden="true" />
               </button>
             ))}
+          </section>
+
+          <section className="profile" data-enter>
+            <p className="eyebrow">
+              Ton niveau <span className="opt">facultatif</span>
+            </p>
+            <div className="chips" role="radiogroup" aria-label="Ton niveau">
+              {LEVELS.map((l) => (
+                <button
+                  key={l.code}
+                  role="radio"
+                  aria-checked={profile.level === l.code}
+                  className="opt-chip"
+                  onClick={() =>
+                    setProfile((p) =>
+                      p.level === l.code ? { level: null, goal: null } : { ...p, level: l.code },
+                    )
+                  }
+                >
+                  {l.label}
+                </button>
+              ))}
+            </div>
+            {profile.level ? (
+              <>
+                <p className="hint">
+                  {LEVELS.find((l) => l.code === profile.level)?.desc}. Lucia démarre directement à ce niveau.
+                </p>
+                <p className="eyebrow">
+                  Ton objectif <span className="opt">facultatif</span>
+                </p>
+                <div className="chips" role="radiogroup" aria-label="Ton objectif">
+                  {GOALS.map((g) => (
+                    <button
+                      key={g.code}
+                      role="radio"
+                      aria-checked={profile.goal === g.code}
+                      className="opt-chip"
+                      onClick={() => setProfile((p) => ({ ...p, goal: p.goal === g.code ? null : g.code }))}
+                    >
+                      {g.label}
+                    </button>
+                  ))}
+                </div>
+              </>
+            ) : (
+              <p className="hint">Tu peux passer cette étape : Lucia te posera elle-même quelques questions.</p>
+            )}
           </section>
 
           {voiceOk === false && (
@@ -1215,6 +1353,43 @@ export default function Home() {
               onChange={(v) => setSettings((s) => ({ ...s, speakFr: v }))}
             />
 
+            <p className="eyebrow">Ton de Lucia</p>
+            <div className="seg" role="radiogroup" aria-label="Ton de Lucia">
+              {TONES.map((t) => (
+                <button
+                  key={t.code}
+                  role="radio"
+                  aria-checked={settings.tone === t.code}
+                  onClick={() => setSettings((st) => ({ ...st, tone: t.code }))}
+                >
+                  {t.label}
+                </button>
+              ))}
+            </div>
+            <p className="hint">{TONES.find((t) => t.code === settings.tone)?.hint} S’applique à la prochaine réponse.</p>
+
+            <p className="eyebrow">Voix</p>
+            <VoicePicker label={`Voix en ${info.name.toLowerCase()}`} lang={lang} />
+            <VoicePicker label="Voix en français" lang="fr" />
+            {isAppleBrowser() && (bestVoiceIsBasic(lang) || bestVoiceIsBasic('fr')) && (
+              <p className="hint">
+                Les voix de cet iPhone sont basiques, d’où le son métallique. Dans Réglages › Accessibilité › Contenu
+                énoncé › Voix, télécharge une voix « Améliorée » ou « Premium » pour le français et pour {info.name.toLowerCase()},
+                puis reviens ici et choisis-la.
+              </p>
+            )}
+
+            <p className="eyebrow">Quota IA</p>
+            {quota && (quota.tokens || quota.requests) ? (
+              <>
+                <QuotaBar label="Jetons par minute" bucket={quota.tokens} now={now} />
+                <QuotaBar label="Requêtes aujourd’hui" bucket={quota.requests} now={now} />
+                <p className="hint">Quota partagé de l’application, mis à jour à chaque réponse de Lucia.</p>
+              </>
+            ) : (
+              <p className="hint">Lecture du quota…</p>
+            )}
+
             <button className="end" onClick={endSession}>
               Terminer la session
             </button>
@@ -1222,6 +1397,71 @@ export default function Home() {
         </div>
       )}
     </main>
+  );
+}
+
+function fmtNum(n: number): string {
+  return n >= 1000 ? `${(n / 1000).toFixed(n >= 10000 ? 0 : 1).replace('.0', '')}k` : String(n);
+}
+
+function fmtWait(ms: number): string {
+  const s = Math.max(1, Math.round(ms / 1000));
+  if (s < 90) return `${s} s`;
+  const m = Math.round(s / 60);
+  return m < 90 ? `${m} min` : `${Math.round(m / 60)} h`;
+}
+
+function QuotaBar({ label, bucket, now }: { label: string; bucket: QuotaBucket | null; now: number }) {
+  if (!bucket) return null;
+  const refilled = now > bucket.resetAt;
+  const remaining = refilled ? bucket.limit : bucket.remaining;
+  const pct = Math.round((remaining / bucket.limit) * 100);
+  return (
+    <div className="quota">
+      <div className="quota-head">
+        <span>{label}</span>
+        <span>
+          {fmtNum(remaining)} / {fmtNum(bucket.limit)}
+        </span>
+      </div>
+      <div className="quota-bar" role="progressbar" aria-label={label} aria-valuemin={0} aria-valuemax={100} aria-valuenow={pct}>
+        <span style={{ width: `${pct}%` }} data-low={pct < 20} />
+      </div>
+      {!refilled && remaining < bucket.limit && now > 0 && (
+        <small>Se recharge dans {fmtWait(bucket.resetAt - now)}</small>
+      )}
+    </div>
+  );
+}
+
+function VoicePicker({ label, lang }: { label: string; lang: VoiceLang }) {
+  const [, force] = useState(0);
+  const voices = listVoices(lang);
+  const current = getPreferredVoice(lang) ?? '';
+  return (
+    <div className="voice">
+      <label>
+        <span>{label}</span>
+        <select
+          value={voices.some((v) => v.id === current) ? current : ''}
+          onChange={(e) => {
+            setPreferredVoice(lang, e.target.value || null);
+            force((n) => n + 1);
+            previewVoice(lang, SAMPLES[lang]);
+          }}
+        >
+          <option value="">Automatique (la meilleure)</option>
+          {voices.map((v) => (
+            <option key={v.id} value={v.id}>
+              {v.label}
+            </option>
+          ))}
+        </select>
+      </label>
+      <button className="tool" onClick={() => previewVoice(lang, SAMPLES[lang])} disabled={voices.length === 0}>
+        <I.Speaker /> Écouter
+      </button>
+    </div>
   );
 }
 

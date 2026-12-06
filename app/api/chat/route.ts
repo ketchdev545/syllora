@@ -3,6 +3,8 @@ import { buildSystemPrompt } from '../../lib/prompt';
 import { isLang, type LangCode } from '../../lib/languages';
 import { normalizeLesson, type Lesson } from '../../lib/lesson';
 import { clientIp, rateLimit } from '../../lib/rate-limit';
+import { isGoal, isLevel, isTone, type Goal, type Level, type Tone } from '../../lib/profile';
+import { parseQuota } from '../../lib/quota';
 
 export const runtime = 'nodejs';
 export const maxDuration = 30;
@@ -54,10 +56,12 @@ function parseLesson(content: string): Lesson | null {
   return empty(lesson) ? null : lesson;
 }
 
-async function callGroq(apiKey: string, model: string, messages: Msg[], jsonMode: boolean, lang: LangCode) {
+type Ctx = { lang: LangCode; tone: Tone; level: Level | null; goal: Goal | null };
+
+async function callGroq(apiKey: string, model: string, messages: Msg[], jsonMode: boolean, ctx: Ctx) {
   const payload: Record<string, unknown> = {
     model,
-    messages: [{ role: 'system', content: buildSystemPrompt(lang) }, ...messages],
+    messages: [{ role: 'system', content: buildSystemPrompt(ctx.lang, ctx) }, ...messages],
     temperature: 0.5,
     max_tokens: 1500,
   };
@@ -100,12 +104,23 @@ export async function POST(req: Request) {
     );
   }
 
-  const body = (await req.json().catch(() => null)) as { messages?: unknown; lang?: unknown } | null;
+  const body = (await req.json().catch(() => null)) as {
+    messages?: unknown;
+    lang?: unknown;
+    tone?: unknown;
+    level?: unknown;
+    goal?: unknown;
+  } | null;
   if (!body || !Array.isArray(body.messages)) {
     return NextResponse.json({ error: 'Requête invalide.' }, { status: 400 });
   }
 
-  const lang: LangCode = isLang(body.lang) ? body.lang : 'nl';
+  const ctx: Ctx = {
+    lang: isLang(body.lang) ? body.lang : 'nl',
+    tone: isTone(body.tone) ? body.tone : 'direct',
+    level: isLevel(body.level) ? body.level : null,
+    goal: isGoal(body.goal) ? body.goal : null,
+  };
 
   const messages: Msg[] = body.messages
     .filter(isMsg)
@@ -121,15 +136,15 @@ export async function POST(req: Request) {
 
   try {
     for (const model of modelCandidates()) {
-      let res = await callGroq(apiKey, model, messages, true, lang);
+      let res = await callGroq(apiKey, model, messages, true, ctx);
       // Certains modèles n'acceptent pas le mode JSON : on réessaie sans.
-      if (res.status === 400) res = await callGroq(apiKey, model, messages, false, lang);
+      if (res.status === 400) res = await callGroq(apiKey, model, messages, false, ctx);
 
       if (res.ok) {
         const data = (await res.json()) as { choices?: { message?: { content?: string } }[] };
         const lesson = parseLesson(data.choices?.[0]?.message?.content ?? '');
         if (lesson) {
-          return NextResponse.json({ lesson, raw: JSON.stringify(lesson), model });
+          return NextResponse.json({ lesson, raw: JSON.stringify(lesson), model, quota: parseQuota(res.headers) });
         }
         lastStatus = 502;
         lastMsg = 'réponse vide';
