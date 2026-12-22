@@ -1,18 +1,28 @@
 "use client";
-import { ArrowRight, BookOpen, ChevronDown, Lightbulb, LoaderCircle, Volume2 } from "lucide-react";
+import { ArrowRight, BookOpen, ChevronDown, Lightbulb, LoaderCircle, Square, Volume2 } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
-import { useState } from "react";
+import { Fragment, useState } from "react";
 import { askTeacher } from "@/lib/client";
-import { LANGS, type Settings } from "@/lib/languages";
-import { speak } from "@/lib/tts";
+import type { LangCode, Settings } from "@/lib/languages";
+import { speak, speakAll, stopSpeaking } from "@/lib/tts";
 import type { Assessment, Example, ExplainReply, LangError, WordResult } from "@/lib/types";
 import { ErrorNote, spring } from "./ui";
 
-export function Pique({ text }: { text: string | null | undefined }) {
+/** Texte français où [[mot]] est en langue apprise. */
+export function Rich({ text, lang }: { text: string; lang: LangCode }) {
+  return (
+    <>
+      {text.replace(/ ([:;!?»])/g, "\u00a0$1").replace(/« /g, "«\u00a0").split(/(\[\[.*?\]\])/g).map((t, i) =>
+        t.startsWith("[[") ? <em key={i} className="foreign" lang={lang}>{t.slice(2, -2)}</em> : <Fragment key={i}>{t}</Fragment>)}
+    </>
+  );
+}
+
+export function Pique({ text, lang }: { text: string | null | undefined; lang: LangCode }) {
   if (!text) return null;
   return (
     <motion.p className="pique" initial={{ opacity: 0, scale: 0.94 }} animate={{ opacity: 1, scale: 1 }} transition={spring}>
-      {text.replace(/^[«"“\s]+|[»"”\s]+$/g, "")}
+      <Rich text={text.trim()} lang={lang} />
     </motion.p>
   );
 }
@@ -23,7 +33,7 @@ export function Examples({ items, settings }: { items: Example[] | undefined; se
     <ul className="examples">
       {items.map((x, i) => (
         <li key={i}>
-          <button type="button" className="icon-btn tint" onClick={() => void speak(x.text, LANGS[settings.lang].tts, settings.voice)} aria-label={`Écouter : ${x.text}`}>
+          <button type="button" className="icon-btn tint" onClick={() => void speak(x.text, settings.lang, settings)} aria-label={`Écouter : ${x.text}`}>
             <Volume2 size={17} />
           </button>
           <div>
@@ -36,60 +46,94 @@ export function Examples({ items, settings }: { items: Example[] | undefined; se
   );
 }
 
-function ErrorRow({ e, settings, context }: { e: LangError; settings: Settings; context?: string }) {
+/** « Explique-moi mieux » : une deuxième façon de voir l'erreur, lue à voix haute. */
+export function ExplainMore({ error, settings, context }: { error: LangError & { explanation: string }; settings: Settings; context?: string }) {
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [data, setData] = useState<ExplainReply | null>(null);
   const [err, setErr] = useState<string | null>(null);
+  const read = (d: ExplainReply) =>
+    void speakAll([{ text: d.explanation, lang: "fr" }, { text: d.astuce ?? "", lang: "fr" }], settings);
   const toggle = async () => {
-    if (open) return setOpen(false);
-    if (data) return setOpen(true);
-    setBusy(true);
-    setErr(null);
-    try {
-      setData(await askTeacher<ExplainReply>("explain", settings, { ...e, context }));
-      setOpen(true);
-    } catch (x) {
-      setErr((x as Error).message);
-    } finally {
-      setBusy(false);
+    if (open) {
+      stopSpeaking();
+      return setOpen(false);
     }
+    setErr(null);
+    let d = data;
+    if (!d) {
+      setBusy(true);
+      try {
+        d = await askTeacher<ExplainReply>("explain", settings, { ...error, context });
+        setData(d);
+      } catch (x) {
+        setErr((x as Error).message);
+      } finally {
+        setBusy(false);
+      }
+    }
+    if (!d) return;
+    setOpen(true);
+    if (settings.speakReplies) read(d);
   };
   return (
-    <li>
-      <div className="fix">
-        {e.wrong && <s>{e.wrong}</s>}
-        {e.wrong && <ArrowRight size={15} aria-label="devient" />}
-        <b>{e.right}</b>
-        <span className="etype">{e.type}</span>
-      </div>
-      <p>{e.explanation}</p>
+    <div>
       <button type="button" className="text-btn" onClick={() => void toggle()} disabled={busy} aria-expanded={open}>
         {busy ? <LoaderCircle size={15} className="spin" /> : <BookOpen size={15} />}
-        {open ? "Masquer l'explication" : "Explique-moi mieux"}
+        {open ? "Masquer" : "Explique-moi autrement"}
       </button>
       <ErrorNote>{err}</ErrorNote>
       <AnimatePresence initial={false}>
         {open && data && (
           <motion.div className="reveal" initial={{ height: 0, opacity: 0 }} animate={{ height: "auto", opacity: 1 }} exit={{ height: 0, opacity: 0 }}>
             <div className="lesson">
-              <p>{data.explanation}</p>
-              {data.rule && <p className="rule">{data.rule}</p>}
+              <p><Rich text={data.explanation} lang={settings.lang} /></p>
+              {settings.lang !== "fr" && data.en_francais && data.en_langue && (
+                <dl className="versus">
+                  <div><dt>Ton réflexe français</dt><dd>{data.en_francais.replace(/\[\[|\]\]/g, "")}</dd></div>
+                  <div><dt>Ce qu&apos;ils disent</dt><dd lang={settings.lang}>{data.en_langue}</dd></div>
+                </dl>
+              )}
+              <Trick text={data.astuce} lang={settings.lang} />
               <Examples items={data.examples} settings={settings} />
+              <div className="turn-actions">
+                <button type="button" className="text-btn" onClick={() => read(data)}><Volume2 size={15} /> Réécouter</button>
+                <button type="button" className="text-btn" onClick={stopSpeaking}><Square size={13} /> Stop</button>
+              </div>
             </div>
           </motion.div>
         )}
       </AnimatePresence>
-    </li>
+    </div>
   );
 }
 
-export function ErrorList({ errors, settings, context }: { errors: LangError[] | undefined; settings: Settings; context?: string }) {
+export function Trick({ text, lang }: { text: string | null | undefined; lang: LangCode }) {
+  if (!text) return null;
+  return (
+    <div className="trick">
+      <Lightbulb size={19} />
+      <p><b>Pour t&apos;en souvenir</b> <Rich text={text} lang={lang} /></p>
+    </div>
+  );
+}
+
+/** Liste courte des corrections. `quiet` : l'explication principale est déjà donnée au-dessus. */
+export function ErrorList({ errors, settings, context, quiet = false }: { errors: LangError[] | undefined; settings: Settings; context?: string; quiet?: boolean }) {
   if (!errors?.length) return null;
   return (
     <ul className="errors">
       {errors.map((e, i) => (
-        <ErrorRow key={i} e={e} settings={settings} context={context} />
+        <li key={i}>
+          <div className="fix">
+            {e.wrong && <s>{e.wrong}</s>}
+            {e.wrong && <ArrowRight size={15} aria-label="devient" />}
+            <b>{e.right}</b>
+            <span className="etype">{e.type}</span>
+          </div>
+          {e.explanation && !(quiet && i === 0) && <p><Rich text={e.explanation} lang={settings.lang} /></p>}
+          {!quiet && <ExplainMore error={e} settings={settings} context={context} />}
+        </li>
       ))}
     </ul>
   );

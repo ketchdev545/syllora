@@ -107,21 +107,41 @@ class PronunciationAssessor:
         calib = self.calibration(profile.code)
         wav = prepare(load_audio(audio))
         if len(wav) < 0.3 * 16000:
-            raise ValueError("Enregistrement trop court (moins de 0,3 s).")
+            raise ValueError("Enregistrement trop court. Dis ta phrase en entier.")
+        if float(np.sqrt(np.mean(wav ** 2))) < 1e-4:
+            raise ValueError("Le micro n'a capté aucun son. Vérifie qu'il n'est pas coupé et que c'est le bon micro.")
 
         with self._lock:
             asr_words: list[AsrWord] = []
+            asr_down = False
             if self.asr is not None:
                 try:
                     asr_words = self.asr.transcribe(wav, profile.whisper_code)
                 except Exception as e:  # réseau coupé, quota… : on continue sans
                     log.warning("Transcription échouée : %s", e)
+                    asr_down = True
             t_asr = time.perf_counter()
             scripted = bool(reference_text and reference_text.strip())
             if not scripted:
                 if not asr_words:
+                    if asr_down:
+                        raise ValueError("Groq n'a pas pu transcrire ta voix (connexion ou quota). Réessaie dans un instant.")
                     raise ValueError("Rien d'audible. Recommence plus près du micro.")
                 reference_text = " ".join(w.text for w in asr_words)
+        if not scripted:
+            # conversation : la transcription suffit pour répondre, une panne
+            # de l'analyse des sons ne doit jamais bloquer l'élève
+            try:
+                return self._analyse(wav, profile, calib, asr_words, reference_text, False, return_raw, t0, t_asr)
+            except Exception as e:
+                log.warning("Analyse des sons impossible (%s: %s), transcription seule.", type(e).__name__, e)
+                return {"language": profile.code, "language_name": profile.name, "fallback": True,
+                        "reference_text": None, "scripted": False, "recognized_text": reference_text,
+                        "scores": None, "words": []}
+        return self._analyse(wav, profile, calib, asr_words, reference_text, True, return_raw, t0, t_asr)
+
+    def _analyse(self, wav, profile, calib, asr_words, reference_text, scripted, return_raw, t0, t_asr) -> dict:
+        with self._lock:
             words = phonemize_text(reference_text, profile.espeak_voice)
             if not words:
                 raise ValueError("Le texte de référence ne contient aucun mot.")
@@ -144,7 +164,7 @@ class PronunciationAssessor:
                     log.warning("Phonème %s absent du vocabulaire du modèle, ignoré.", p.ipa)
         n_tokens = sum(len(u.tokens) for u in units)
         if n_tokens * 1.2 > lp.shape[0]:
-            raise ValueError("L'audio est trop court pour la phrase attendue (as-tu tout lu ?).")
+            raise ValueError("Je n'ai entendu qu'un bout de la phrase. Relis-la en entier.")
 
         cands = self._candidates(profile, words)
         flat = [t for u in units for t in u.tokens]

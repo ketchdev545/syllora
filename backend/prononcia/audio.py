@@ -11,6 +11,10 @@ import numpy as np
 SAMPLE_RATE = 16000
 
 
+class AudioIllisible(ValueError):
+    """Fichier vide, coupé ou dans un format inconnu."""
+
+
 def load_audio(src: Union[str, bytes, io.IOBase, np.ndarray], sr: int = SAMPLE_RATE) -> np.ndarray:
     """Décode et rééchantillonne en mono 16 kHz float32 (PyAV embarque ffmpeg)."""
     if isinstance(src, np.ndarray):
@@ -19,6 +23,15 @@ def load_audio(src: Union[str, bytes, io.IOBase, np.ndarray], sr: int = SAMPLE_R
 
     if isinstance(src, (bytes, bytearray)):
         src = io.BytesIO(src)
+    try:
+        return _decode(av, src, sr)
+    except AudioIllisible:
+        raise
+    except (OSError, EOFError, ValueError, IndexError) as e:  # erreurs FFmpeg comprises
+        raise AudioIllisible("L'enregistrement est vide ou abîmé. Refais ta phrase.") from e
+
+
+def _decode(av, src, sr: int) -> np.ndarray:
     chunks = []
     with av.open(src) as container:
         stream = container.streams.audio[0]
@@ -29,7 +42,7 @@ def load_audio(src: Union[str, bytes, io.IOBase, np.ndarray], sr: int = SAMPLE_R
         for f in resampler.resample(None):
             chunks.append(f.to_ndarray().reshape(-1))
     if not chunks:
-        raise ValueError("Fichier audio vide ou illisible.")
+        raise AudioIllisible("L'enregistrement est vide. Refais ta phrase.")
     wav = np.concatenate(chunks).astype(np.float32)
     return wav
 

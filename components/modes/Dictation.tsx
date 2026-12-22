@@ -6,12 +6,12 @@ import { ErrorList, Pique, ScoreRing } from "@/components/Feedback";
 import { ErrorNote, Intro, spring } from "@/components/ui";
 import { askTeacher } from "@/lib/client";
 import { diffWords } from "@/lib/diff";
-import { LANGS, type Settings } from "@/lib/languages";
+import type { Settings } from "@/lib/languages";
+import { choosePique, recentLines } from "@/lib/piques";
 import { speak } from "@/lib/tts";
 import type { DictationReply, LangError, SentenceReply } from "@/lib/types";
 
 export default function Dictation({ settings, onErrors }: { settings: Settings; onErrors: (e: LangError[]) => void }) {
-  const L = LANGS[settings.lang];
   const [sentence, setSentence] = useState<SentenceReply | null>(null);
   const [previous, setPrevious] = useState<string[]>([]);
   const [typed, setTyped] = useState("");
@@ -31,7 +31,7 @@ export default function Dictation({ settings, onErrors }: { settings: Settings; 
       setPrevious((p) => [...p, s.sentence]);
       setTyped("");
       setResult(null);
-      void speak(s.sentence, L.tts, settings.voice, 0.85);
+      void speak(s.sentence, settings.lang, settings, 0.88);
     } catch (e) {
       setError((e as Error).message);
     } finally {
@@ -43,7 +43,9 @@ export default function Dictation({ settings, onErrors }: { settings: Settings; 
     setBusy("Je corrige");
     setError(null);
     try {
-      const r = await askTeacher<DictationReply>("dictation_check", settings, { sentence: sentence.sentence, typed });
+      const r = await askTeacher<DictationReply>("dictation_check", settings, { sentence: sentence.sentence, typed, avoid: recentLines() });
+      r.pique = choosePique(r.pique, settings.severity, r.correct ? "parfait" : "orthographe", { lang: settings.lang, wrong: r.errors?.[0]?.wrong, right: r.errors?.[0]?.right });
+      if (settings.speakReplies && r.pique) void speak(r.pique, "fr", settings);
       setResult(r);
       if (r.errors?.length) onErrors(r.errors);
     } catch (e) {
@@ -63,8 +65,8 @@ export default function Dictation({ settings, onErrors }: { settings: Settings; 
   return (
     <div className="page">
       <div className="actions">
-        <button type="button" className="btn" onClick={() => void speak(sentence.sentence, L.tts, settings.voice, 0.85)}><Volume2 size={18} /> Réécouter</button>
-        <button type="button" className="btn" onClick={() => void speak(sentence.sentence, L.tts, settings.voice, 0.55)}><Turtle size={18} /> Lentement</button>
+        <button type="button" className="btn" onClick={() => void speak(sentence.sentence, settings.lang, settings, 0.88)}><Volume2 size={18} /> Réécouter</button>
+        <button type="button" className="btn" onClick={() => void speak(sentence.sentence, settings.lang, settings, 0.7)}><Turtle size={18} /> Lentement</button>
       </div>
       <textarea value={typed} onChange={(e) => setTyped(e.target.value)} placeholder="Écris la phrase ici" aria-label="Ta dictée" rows={3}
         disabled={!!result} spellCheck={false} autoCorrect="off" autoCapitalize="off" />
@@ -75,7 +77,7 @@ export default function Dictation({ settings, onErrors }: { settings: Settings; 
           <motion.section className="panel" initial={{ opacity: 0, scale: 0.97 }} animate={{ opacity: 1, scale: 1 }} transition={spring}>
             <div className="dict-head">
               <ScoreRing value={Number(result.score) || 0} size={74} />
-              <Pique text={result.pique} />
+              <Pique text={result.pique} lang={settings.lang} />
             </div>
             <p className="diff" lang={settings.lang}>
               {diffWords(sentence.sentence, typed).map((p, i) => (

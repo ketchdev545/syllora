@@ -206,7 +206,12 @@ prononcia/
   prosody.py      accent tonique, intonation, monotonie, rythme
   calibration.py  conversion en notes, étalonnage natif
   assessor.py     orchestration + résultat JSON + résumé pour le LLM
-  api.py          API FastAPI
+  api.py          API FastAPI (évaluation, port 8000)
+  voix.py         voix du prof (synthèse locale, port 8001)
 scripts/          téléchargement des modèles, étalonnage natif
 tests/            tests sans téléchargement de modèle (faux modèle + audio synthétique)
 ```
+
+## 8. Voix du prof
+
+`prononcia/voix.py` utilise Supertonic 3 à travers `sherpa-onnx`. Le code est sous licence MIT. Les poids du modèle ont leur propre licence, à relire sur la page du modèle (https://huggingface.co/Supertone/supertonic-3) avant de vendre un produit qui l'embarque.

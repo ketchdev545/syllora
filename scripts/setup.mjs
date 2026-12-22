@@ -6,7 +6,7 @@ import path from "node:path";
 import { BACKEND, IS_WIN, ROOT, VENV, VENV_PY, c, loadEnvLocal } from "./env.mjs";
 
 const args = new Set(process.argv.slice(2));
-const step = (n, t) => console.log("\n" + c.bold(c.cyan(`[${n}/6] ${t}`)));
+const step = (n, t) => console.log("\n" + c.bold(c.cyan(`[${n}/7] ${t}`)));
 
 function run(cmd, cmdArgs, opts = {}) {
   const r = spawnSync(cmd, cmdArgs, { stdio: "inherit", cwd: ROOT, shell: false, ...opts });
@@ -69,6 +69,9 @@ try {
   step(6, "Modèles (≈1,3 Go, une seule fois) + vérifications");
   if (args.has("--sans-modeles")) console.log("  Ignoré (--sans-modeles).");
   else run(VENV_PY, [path.join(BACKEND, "scripts", "telecharger_modeles.py")], { cwd: BACKEND, env: { ...process.env, ...env } });
+
+  step(7, "Voix naturelles du prof (130 Mo, une seule fois)");
+  run(VENV_PY, [path.join(BACKEND, "scripts", "telecharger_voix.py")], { cwd: BACKEND, env: { ...process.env, PYTHONIOENCODING: "utf-8" } });
 
   console.log(c.green(c.bold("\n✔ Installation terminée. Lance maintenant :  npm run dev\n")));
 } catch (e) {

@@ -158,6 +158,22 @@ textarea:disabled, input:disabled { color: var(--text); opacity: 1; }
 .composer { padding: 10px 16px 14px; display: flex; flex-direction: column; gap: 10px; }
 .composer-top { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
 
+.foreign { font-style: normal; font-weight: 650; }
+.trick { display: flex; gap: 11px; padding: 13px 15px; border-radius: 16px; background: #fff6e3; font-size: 15.5px; }
+.trick svg { flex: none; margin-top: 1px; color: var(--mid); }
+.trick b { display: block; color: var(--mid); font-size: 14px; }
+.trick .foreign { display: inline; color: inherit; font-size: inherit; }
+.versus { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin: 0; }
+.versus div { padding: 10px 13px; border-radius: 13px; background: #fff; }
+.versus dt { font-size: 13px; color: var(--muted); }
+.versus dd { margin: 2px 0 0; font-weight: 600; }
+.drill { display: flex; flex-direction: column; gap: 10px; padding: 16px 16px 8px; margin: 0 -8px -6px; border-radius: 28px; background: var(--accent-soft); }
+.drill-head { display: flex; align-items: center; justify-content: space-between; }
+.drill-head span { display: flex; align-items: center; gap: 7px; font-weight: 600; font-size: 15px; }
+.drill-target { font-size: 22px; line-height: 1.25; font-weight: 650; letter-spacing: -0.02em; text-wrap: pretty; }
+.drill .pique { font-size: 17px; }
+.drill .mic-bar.is-rec { background: #fff; }
+
 /* ---- Notes ---- */
 .good { --tone: var(--good); } .mid { --tone: var(--mid); } .bad { --tone: var(--bad); } .miss { --tone: var(--muted); }
 .ring { position: relative; flex: none; display: grid; place-items: center; color: var(--tone); }

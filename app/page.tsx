@@ -29,14 +29,14 @@ export default function Home() {
   const [sheet, setSheet] = useState<"lang" | "settings" | null>(null);
   const [errors, setErrors] = useState<string[]>([]);
   const [thinking, setThinking] = useState(false);
-  const [health, setHealth] = useState<{ groq: boolean; evaluator: "ok" | "off" } | null>(null);
+  const [health, setHealth] = useState<{ groq: boolean; evaluator: boolean; voice: boolean } | null>(null);
   const speaking = useSpeaking();
 
   // réglages mémorisés dans le navigateur (pas de compte, pas de base de données)
   useEffect(() => {
     try {
       const s = JSON.parse(localStorage.getItem("coach-settings") ?? "{}");
-      setSettings({ ...DEFAULT_SETTINGS, ...s, lang: s.lang in LANGS ? s.lang : DEFAULT_SETTINGS.lang });
+      setSettings({ ...DEFAULT_SETTINGS, ...s, voiceIds: { ...DEFAULT_SETTINGS.voiceIds, ...s.voiceIds }, lang: s.lang in LANGS ? s.lang : DEFAULT_SETTINGS.lang });
     } catch {}
     setLoaded(true);
     return () => stopSpeaking();
@@ -56,7 +56,7 @@ export default function Home() {
       let ok = false;
       try {
         const h = await (await fetch("/api/health", { cache: "no-store" })).json();
-        ok = h.groq && h.evaluator === "ok";
+        ok = h.groq && h.evaluator && h.voice;
         if (alive) setHealth(h);
       } catch {}
       if (alive) id = setTimeout(poll, ok ? 60_000 : 5_000);
@@ -83,7 +83,7 @@ export default function Home() {
   };
 
   const name = teacherName(settings);
-  const status = speaking ? "parle" : thinking ? "réfléchit" : health && health.evaluator !== "ok" ? "échauffe son oreille, encore un instant" : "disponible";
+  const status = speaking ? "parle" : thinking ? "réfléchit" : health && !health.evaluator ? "échauffe son oreille, encore un instant" : "disponible";
 
   return (
     <MotionConfig reducedMotion="user">
@@ -132,7 +132,7 @@ export default function Home() {
         </main>
 
         <LanguageSheet open={sheet === "lang"} onClose={() => setSheet(null)} settings={settings} update={update} />
-        <SettingsSheet open={sheet === "settings"} onClose={() => setSheet(null)} settings={settings} update={update} />
+        <SettingsSheet open={sheet === "settings"} onClose={() => setSheet(null)} settings={settings} update={update} voiceReady={health?.voice} />
       </div>
     </MotionConfig>
   );

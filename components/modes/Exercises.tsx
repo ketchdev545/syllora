@@ -2,9 +2,11 @@
 import { ArrowRight, ArrowUp, Check, GraduationCap, X } from "lucide-react";
 import { motion } from "motion/react";
 import { useState } from "react";
-import { Pique } from "@/components/Feedback";
+import { Pique, Rich } from "@/components/Feedback";
 import { Busy, ErrorNote, Intro, spring } from "@/components/ui";
 import { askTeacher } from "@/lib/client";
+import { choosePique, recentLines } from "@/lib/piques";
+import { speak } from "@/lib/tts";
 import type { Settings } from "@/lib/languages";
 import type { Exercise, ExerciseCheckReply } from "@/lib/types";
 
@@ -42,11 +44,14 @@ export default function Exercises({ settings, recentErrors }: { settings: Settin
     if (!ex || !value.trim() || result || busy) return;
     setAnswer(value);
     setError(null);
-    if (norm(value) === norm(ex.answer)) return done({ correct: true, feedback: ex.explanation, pique: null, expected: ex.answer });
+    if (norm(value) === norm(ex.answer)) return done({ correct: true, feedback: ex.explanation, pique: choosePique(null, settings.severity, "parfait", { lang: settings.lang }), expected: ex.answer });
     // réponse différente : le prof juge si la variante est acceptable
     setBusy("Je corrige");
     try {
-      done(await askTeacher<ExerciseCheckReply>("exercise_check", settings, { instruction: ex.instruction, question: ex.question, answer: ex.answer, userAnswer: value }));
+      const r = await askTeacher<ExerciseCheckReply>("exercise_check", settings, { instruction: ex.instruction, question: ex.question, answer: ex.answer, userAnswer: value, avoid: recentLines() });
+      r.pique = choosePique(r.pique, settings.severity, r.correct ? "parfait" : "erreur", { lang: settings.lang, wrong: value, right: ex.answer });
+      done(r);
+      if (settings.speakReplies && settings.explainAloud) void speak([r.pique, r.feedback].filter(Boolean).join(" "), "fr", settings);
     } catch (e) {
       setError((e as Error).message);
     } finally {
@@ -96,8 +101,8 @@ export default function Exercises({ settings, recentErrors }: { settings: Settin
         <>
           <motion.section className="panel" initial={{ opacity: 0, scale: 0.97 }} animate={{ opacity: 1, scale: 1 }} transition={spring}>
             {result.correct ? <div className="all-good"><Check size={18} /> Bonne réponse</div> : <p>Réponse attendue : <b>{result.expected}</b></p>}
-            <Pique text={result.pique} />
-            <p>{result.feedback}</p>
+            <Pique text={result.pique} lang={settings.lang} />
+            <p><Rich text={result.feedback} lang={settings.lang} /></p>
           </motion.section>
           <button type="button" className="btn primary wide" onClick={() => void next()} disabled={!!busy}>Exercice suivant <ArrowRight size={17} /></button>
         </>

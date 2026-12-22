@@ -68,6 +68,7 @@ export interface ConversationReply {
   answer_fr: string | null;
   examples: Example[];
   explanation_fr: string | null;
+  astuce: string | null;
   correct: boolean;
   corrected: string | null;
   errors: LangError[];
@@ -115,7 +116,9 @@ export interface ExerciseCheckReply {
 }
 export interface ExplainReply {
   explanation: string;
-  rule: string;
+  en_francais: string | null;
+  en_langue: string | null;
+  astuce: string | null;
   examples: Example[];
 }
 export interface TranslateReply {

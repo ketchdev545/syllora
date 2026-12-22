@@ -1,63 +1,21 @@
 "use client";
-// Voix du prof : synthèse vocale du navigateur (gratuite).
-// Le navigateur n'indique pas le genre d'une voix : on le déduit de son nom.
+// Voix du prof. Moteur principal : synthèse neuronale locale (backend/prononcia/voix.py).
+// Secours si elle est arrêtée : la voix du navigateur, sans la déformer.
+//
+// Dans un texte français, les mots en langue apprise sont entourés de [[ ]] :
+// ils sont lus avec la bonne prononciation, par la même voix.
 import { useSyncExternalStore } from "react";
-import type { VoiceGender } from "./languages";
+import { LANGS, type LangCode, type Settings } from "./languages";
 
-const FEMALE =
-  /female|femme|elsa|isabella|fiamma|imelda|irma|fabiola|palmira|pierina|alice|federica|emma|paola|colette|fenna|dena|ellen|claire|hanna|zira|aria|jenny|michelle|\bana\b|\bava|susan|samantha|allison|joanna|victoria|karen|moira|tessa|sonia|libby|katja|hedda|amala|seraphina|louisa|tanja|klarissa|gisela|elke|\banna\b|petra|helena|marlene|vicki|denise|eloise|vivienne|hortense|julie|brigitte|celeste|coralie|jacqueline|josephine|yvette|sylvie|charline|audrey|am[ée]lie|aurelie|marie|google (us english|italiano|nederlands|deutsch|fran[çc]ais)/i;
-const MALE =
-  /\bmale\b|homme|diego|giuseppe|cosimo|luca|benigno|calimero|cataldo|gianni|lisandro|rinaldo|maarten|frank|xander|david|mark|guy|christopher|\beric\b|roger|steffan|andrew|brian|ryan|george|daniel|alex\b|fred|tom\b|stefan|conrad|killian|florian|bernd|christoph|kasper|klaus|ralf|markus|yannick|viktor|henri|remy|r[ée]mi|paul|claude|alain|jerome|maurice|yves|gerard|thomas|nicolas/i;
-
-export interface VoiceInfo {
-  name: string;
-  /** false : aucune voix du genre demandé, on adapte la hauteur d'une autre */
-  exact: boolean;
+export interface SpeechPart {
+  text: string;
+  lang: LangCode;
+  /** 1 = normal, 0,7 = lent */
+  rate?: number;
 }
-
-let cache: SpeechSynthesisVoice[] = [];
-let ready: Promise<SpeechSynthesisVoice[]> | null = null;
-
-function loadVoices(): Promise<SpeechSynthesisVoice[]> {
-  if (cache.length) return Promise.resolve(cache);
-  ready ??= new Promise((resolve) => {
-    const done = () => {
-      cache = speechSynthesis.getVoices();
-      ready = null;
-      resolve(cache);
-    };
-    if (speechSynthesis.getVoices().length) return done();
-    speechSynthesis.addEventListener("voiceschanged", done, { once: true });
-    setTimeout(done, 1500);
-  });
-  return ready;
-}
-
-export function genderOf(name: string): VoiceGender | null {
-  if (/multilingual/i.test(name) && /\bremy|andrew|brian|florian|giuseppe/i.test(name)) return "homme";
-  if (FEMALE.test(name)) return "femme";
-  if (MALE.test(name)) return "homme";
-  return null;
-}
-
-const quality = (v: SpeechSynthesisVoice) => (/natural|neural/i.test(v.name) ? 3 : /google|online|premium|enhanced/i.test(v.name) ? 2 : 1);
-
-function pick(voices: SpeechSynthesisVoice[], lang: string, gender: VoiceGender) {
-  const tag = (v: SpeechSynthesisVoice) => v.lang.replace("_", "-").toLowerCase();
-  const sameLang = voices.filter((v) => tag(v).startsWith(lang.slice(0, 2)));
-  const rank = (v: SpeechSynthesisVoice) => quality(v) + (tag(v) === lang.toLowerCase() ? 10 : 0);
-  const sorted = [...sameLang].sort((a, b) => rank(b) - rank(a));
-  const match = sorted.find((v) => genderOf(v.name) === gender);
-  const voice = match ?? sorted[0];
-  return { voice, exact: Boolean(match), actual: voice ? genderOf(voice.name) : null };
-}
-
-/** Voix réellement utilisée, pour l'afficher dans les réglages. */
-export async function describeVoice(lang: string, gender: VoiceGender): Promise<VoiceInfo | null> {
-  if (typeof window === "undefined" || !("speechSynthesis" in window)) return null;
-  const { voice, exact } = pick(await loadVoices(), lang, gender);
-  if (!voice) return null;
-  return { name: voice.name.replace(/^Microsoft /, "").replace(/ Online \(Natural\)/, "").replace(/ - .*$/, ""), exact };
+interface Segment {
+  texte: string;
+  langue: LangCode;
 }
 
 /* ---- état « le prof parle » ---- */
@@ -81,60 +39,139 @@ export function useSpeaking(): boolean {
   );
 }
 
+/** Découpe en phrases : la première part tout de suite, les autres se
+ * préparent pendant la lecture. */
+export function toSentences(text: string, lang: LangCode, target: LangCode): Segment[][] {
+  const out: Segment[][] = [];
+  let cur: Segment[] = [];
+  const flush = () => {
+    if (cur.some((s) => /[\p{L}\p{N}]/u.test(s.texte))) out.push(cur);
+    cur = [];
+  };
+  text.split(/(\[\[.*?\]\])/g).forEach((run) => {
+    if (!run) return;
+    const mark = run.match(/^\[\[(.*?)\]\]$/);
+    if (mark) {
+      cur.push({ texte: mark[1], langue: target });
+      if (/[.!?…]$/.test(mark[1].trim())) flush();
+      return;
+    }
+    run.split(/(?<=[.!?…]["»)]?)\s+/).forEach((piece, i, all) => {
+      if (piece.trim()) cur.push({ texte: piece, langue: lang });
+      if (i < all.length - 1 || /[.!?…]["»)]?\s*$/.test(piece)) flush();
+    });
+  });
+  flush();
+  return out;
+}
+
 let session = 0;
-let current: SpeechSynthesisUtterance | null = null; // évite que le navigateur l'efface en cours de lecture
+let audio: HTMLAudioElement | null = null;
+let abort: AbortController | null = null;
+let finish: (() => void) | null = null;
 
 export function stopSpeaking() {
   session++;
+  abort?.abort();
+  abort = null;
+  audio?.pause();
   if (typeof window !== "undefined" && "speechSynthesis" in window) speechSynthesis.cancel();
+  finish?.();
+  finish = null;
   setSpeaking(false);
 }
 
-export interface SpeechPart {
-  text: string;
-  lang: string;
-  rate?: number;
+const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+async function fetchVoice(segments: Segment[], voix: string, vitesse: number, signal: AbortSignal): Promise<string | null> {
+  try {
+    const r = await fetch("/api/speak", {
+      method: "POST", headers: { "Content-Type": "application/json" }, signal,
+      body: JSON.stringify({ segments, voix, vitesse }),
+    });
+    return r.ok ? URL.createObjectURL(await r.blob()) : null;
+  } catch {
+    return null;
+  }
 }
 
-// Chrome coupe les lectures trop longues : on lit phrase par phrase.
-const sentences = (t: string) => t.match(/[^.!?…]+[.!?…]*\s*/g)?.map((x) => x.trim()).filter(Boolean) ?? [t];
+function playUrl(url: string): Promise<void> {
+  return new Promise((resolve) => {
+    audio ??= new Audio();
+    const a = audio;
+    const done = () => {
+      a.onended = a.onerror = null;
+      if (finish === done) finish = null;
+      resolve();
+    };
+    finish = done;
+    a.onended = done;
+    a.onerror = done;
+    a.src = url;
+    a.play().catch(done);
+  });
+}
 
-/** Lit plusieurs morceaux à la suite, chacun avec la voix de sa langue. */
-export async function speakAll(parts: SpeechPart[], gender: VoiceGender): Promise<void> {
-  if (typeof window === "undefined" || !("speechSynthesis" in window)) return;
+function browserSay(s: Segment, gender: Settings["voice"], rate: number): Promise<void> {
+  if (!("speechSynthesis" in window)) return Promise.resolve();
+  const tag = LANGS[s.langue].tts.toLowerCase();
+  const rank = (v: SpeechSynthesisVoice) =>
+    (v.lang.replace("_", "-").toLowerCase() === tag ? 4 : 0) + (/natural|neural/i.test(v.name) ? 2 : 0) +
+    (new RegExp(gender === "homme" ? "diego|henri|conrad|maarten|guy|cosimo|paul|stefan|frank|david" : "isabella|elsa|denise|katja|colette|aria|hortense|julie|zira", "i").test(v.name) ? 1 : 0);
+  const voice = speechSynthesis.getVoices().filter((v) => v.lang.toLowerCase().startsWith(s.langue)).sort((a, b) => rank(b) - rank(a))[0];
+  return new Promise((resolve) => {
+    const u = new SpeechSynthesisUtterance(s.texte);
+    u.lang = LANGS[s.langue].tts;
+    if (voice) u.voice = voice;
+    u.rate = rate;
+    const guard = setTimeout(resolve, 4000 + s.texte.length * 200);
+    const done = () => {
+      clearTimeout(guard);
+      resolve();
+    };
+    finish = done;
+    u.onend = done;
+    u.onerror = done;
+    speechSynthesis.speak(u);
+  });
+}
+
+/** Lit plusieurs morceaux à la suite, avec des pauses naturelles. */
+export async function speakAll(parts: SpeechPart[], settings: Settings): Promise<void> {
+  if (typeof window === "undefined") return;
   stopSpeaking();
   const mine = session;
-  const voices = await loadVoices();
-  if (mine !== session) return;
-  for (const p of parts) {
-    if (!p.text) continue;
-    const { voice, exact, actual } = pick(voices, p.lang, gender);
-    for (const s of sentences(p.text)) {
-      if (mine !== session) return;
-      await new Promise<void>((resolve) => {
-        const u = new SpeechSynthesisUtterance(s);
-        current = u;
-        u.lang = p.lang;
-        if (voice) u.voice = voice;
-        u.rate = p.rate ?? 0.95;
-        if (!exact && actual !== gender) u.pitch = gender === "homme" ? 0.6 : 1.35;
-        // filet de sécurité : certains navigateurs oublient l'événement de fin
-        const guard = setTimeout(resolve, 4000 + s.length * 220);
-        const end = () => {
-          clearTimeout(guard);
-          resolve();
-        };
-        u.onend = end;
-        u.onerror = end;
-        setSpeaking(true);
-        speechSynthesis.speak(u);
-      });
+  const ctl = new AbortController();
+  abort = ctl;
+  const voix = settings.voiceIds[settings.voice];
+  const queue = parts.filter((p) => p.text).flatMap((p, k) =>
+    toSentences(p.text, p.lang, settings.lang).map((segs, i) => ({ segs, rate: p.rate ?? 1, newPart: k > 0 && i === 0 })));
+  const load = (i: number) => (queue[i] ? fetchVoice(queue[i].segs, voix, queue[i].rate, ctl.signal) : null);
+  let next = load(0);
+  let after: ReturnType<typeof load> = null;
+  for (let i = 0; i < queue.length; i++) {
+    const url = await next;
+    if (mine !== session) {
+      if (url) URL.revokeObjectURL(url);
+      return;
     }
+    after = load(i + 1);
+    if (i > 0) await wait(queue[i].newPart ? 320 : 140);
+    if (mine !== session) return;
+    setSpeaking(true);
+    if (url) {
+      await playUrl(url);
+      URL.revokeObjectURL(url);
+    } else {
+      for (const s of queue[i].segs) {
+        if (mine !== session) return;
+        await browserSay(s, settings.voice, queue[i].rate);
+      }
+    }
+    if (mine !== session) return;
+    next = after;
   }
-  if (mine === session) {
-    current = null;
-    setSpeaking(false);
-  }
+  if (mine === session) setSpeaking(false);
 }
 
-export const speak = (text: string, lang: string, gender: VoiceGender, rate = 0.95) => speakAll([{ text, lang, rate }], gender);
+export const speak = (text: string, lang: LangCode, settings: Settings, rate = 1) => speakAll([{ text, lang, rate }], settings);

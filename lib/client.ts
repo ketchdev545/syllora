@@ -15,8 +15,7 @@ export async function askTeacher<T>(action: TeacherAction, settings: Settings, p
 
 export async function evaluateAudio(audio: Blob, lang: string, text?: string): Promise<Assessment> {
   const fd = new FormData();
-  const ext = audio.type.includes("mp4") ? "m4a" : audio.type.includes("ogg") ? "ogg" : "webm";
-  fd.append("audio", audio, `audio.${ext}`);
+  fd.append("audio", audio, "audio.wav");
   fd.append("langue", lang);
   if (text) fd.append("texte", text);
   const res = await fetch("/api/evaluate", { method: "POST", body: fd });
@@ -28,7 +27,7 @@ export async function evaluateAudio(audio: Blob, lang: string, text?: string): P
 /** Transcription seule (questions en français, traducteur). */
 export async function transcribeAudio(audio: Blob, lang: string): Promise<string> {
   const fd = new FormData();
-  fd.append("audio", audio, "audio");
+  fd.append("audio", audio, "audio.wav");
   fd.append("langue", lang);
   fd.append("transcrire", "1");
   const res = await fetch("/api/evaluate", { method: "POST", body: fd });

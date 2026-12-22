@@ -2,7 +2,7 @@
 import { ArrowLeftRight, Check, Copy, Turtle, Volume2 } from "lucide-react";
 import { motion } from "motion/react";
 import { useState } from "react";
-import { Examples, Tip } from "@/components/Feedback";
+import { Examples, Rich, Tip } from "@/components/Feedback";
 import MicBar from "@/components/MicBar";
 import { Busy, ErrorNote, spring } from "@/components/ui";
 import { askTeacher, transcribeAudio } from "@/lib/client";
@@ -29,7 +29,7 @@ export default function Translate({ settings, active }: { settings: Settings; ac
       const r = await askTeacher<TranslateReply>("translate", settings, { text: t.trim(), toFrench });
       setRes({ ...r, toFrench });
       setCopied(false);
-      if (settings.speakReplies && !toFrench) void speak(r.translation, L.tts, settings.voice, 0.9);
+      if (settings.speakReplies && !toFrench) void speak(r.translation, settings.lang, settings);
     } catch (e) {
       setError((e as Error).message);
     } finally {
@@ -51,7 +51,7 @@ export default function Translate({ settings, active }: { settings: Settings; ac
   if (settings.lang === "fr") {
     return <div className="intro"><h2>Tu apprends le français</h2><p>Choisis une autre langue en haut de l&apos;écran pour traduire depuis le français.</p></div>;
   }
-  const tts = res?.toFrench ? "fr-FR" : L.tts;
+  const tts = res?.toFrench ? "fr" : settings.lang;
   return (
     <div className="page">
       <div className="swap">
@@ -73,13 +73,13 @@ export default function Translate({ settings, active }: { settings: Settings; ac
         <motion.section key={res.translation} className="panel" initial={{ opacity: 0, scale: 0.97 }} animate={{ opacity: 1, scale: 1 }} transition={spring}>
           <p className="target">{res.translation}</p>
           <div className="turn-actions">
-            <button type="button" className="text-btn" onClick={() => void speak(res.translation, tts, settings.voice)}><Volume2 size={16} /> Écouter</button>
-            <button type="button" className="text-btn" onClick={() => void speak(res.translation, tts, settings.voice, 0.6)}><Turtle size={16} /> Lentement</button>
+            <button type="button" className="text-btn" onClick={() => void speak(res.translation, tts, settings)}><Volume2 size={16} /> Écouter</button>
+            <button type="button" className="text-btn" onClick={() => void speak(res.translation, tts, settings, 0.7)}><Turtle size={16} /> Lentement</button>
             <button type="button" className="text-btn" onClick={() => { navigator.clipboard.writeText(res.translation).then(() => setCopied(true), () => setError("Copie impossible. Sélectionne le texte à la main.")); }}>
               {copied ? <Check size={16} /> : <Copy size={16} />} {copied ? "Copié" : "Copier"}
             </button>
           </div>
-          {res.note && <Tip>{res.note}</Tip>}
+          {res.note && <Tip><Rich text={res.note} lang={settings.lang} /></Tip>}
           {!res.toFrench && <Examples items={res.alternatives} settings={settings} />}
         </motion.section>
       )}

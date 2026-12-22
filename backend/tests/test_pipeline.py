@@ -273,3 +273,40 @@ def test_groq_asr_parsing(monkeypatch):
     assert captured["data"]["model"] == "whisper-large-v3-turbo"
     assert captured["data"]["language"] == "it"
     assert captured["auth"] == "Bearer gsk_test"
+
+
+# ------------------------------------------------- Enregistrements abîmés
+@pytest.mark.parametrize("data", [b"", b"abc" * 60, b"\x1aE\xdf\xa3" + b"\x00" * 40])
+def test_broken_recording_gives_a_clear_message(data):
+    from prononcia.audio import AudioIllisible, load_audio
+
+    with pytest.raises(AudioIllisible, match="Refais ta phrase"):
+        load_audio(data)
+
+
+def test_conversation_survives_analysis_failure():
+    fake = FakeModel()
+    fake.log_probs = lambda wav: (_ for _ in ()).throw(RuntimeError("panne"))
+    asr = type("A", (), {"transcribe": lambda s, w, lg: [AsrWord("ciao", 0, .3, 1.0)]})()
+    wav = np.random.default_rng(0).normal(size=16000).astype(np.float32) * 0.1
+    r = PronunciationAssessor(acoustic=fake, asr=asr).assess(wav, "it")
+    assert r["recognized_text"] == "ciao" and r["scores"] is None and r["fallback"]
+
+
+def test_long_recordings_are_split_on_frame_boundaries():
+    from prononcia.acoustic import split_quiet
+
+    wav = np.random.default_rng(0).normal(size=16000 * 55).astype(np.float32)
+    parts = split_quiet(wav)
+    assert np.array_equal(np.concatenate(parts), wav)
+    assert all(len(p) <= 18 * 16000 for p in parts) and all(len(p) % 320 == 0 for p in parts[:-1])
+
+
+# ------------------------------------------------------------------- Voix
+@pytest.mark.parametrize("text,lang,expected", [
+    ("Il est 14 h 30.", "fr", "Il est quatorze heures trente."), ("« Ciao » → 2", "it", "Ciao , due"), ("In 1995", "en", "In nineteen ninety-five"),
+])
+def test_text_is_readable_aloud(text, lang, expected):
+    from prononcia.voix import lisible
+
+    assert lisible(text, lang) == expected

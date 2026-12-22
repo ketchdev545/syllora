@@ -1,8 +1,7 @@
 "use client";
 import { Check, Drama, Flame, Meh, Smile, Volume2 } from "lucide-react";
-import { useEffect, useState } from "react";
-import { LANGS, LEVELS, SEVERITIES, teacherName, type LangCode, type Settings, type Severity } from "@/lib/languages";
-import { describeVoice, speak, type VoiceInfo } from "@/lib/tts";
+import { LANGS, LEVELS, SEVERITIES, VOICES, teacherName, type LangCode, type Settings, type Severity } from "@/lib/languages";
+import { speak } from "@/lib/tts";
 import { Flag, Segmented, Sheet, Switch } from "./ui";
 
 const ICONS: Record<Severity, typeof Smile> = { doux: Smile, normal: Meh, impitoyable: Flame, moqueur: Drama };
@@ -15,6 +14,7 @@ interface Props {
   onClose: () => void;
   settings: Settings;
   update: (p: Partial<Settings>) => void;
+  voiceReady?: boolean;
 }
 
 export function LanguageSheet({ open, onClose, settings, update }: Props) {
@@ -33,21 +33,13 @@ export function LanguageSheet({ open, onClose, settings, update }: Props) {
   );
 }
 
-export function SettingsSheet({ open, onClose, settings, update }: Props) {
-  const L = LANGS[settings.lang];
-  const [voice, setVoice] = useState<VoiceInfo | null | undefined>(undefined);
-  useEffect(() => {
-    if (!open) return;
-    let alive = true;
-    void describeVoice(L.tts, settings.voice).then((v) => {
-      if (alive) setVoice(v);
-    });
-    return () => {
-      alive = false;
-    };
-  }, [open, L.tts, settings.voice]);
-
-  const sex = settings.voice === "homme" ? "d'homme" : "de femme";
+export function SettingsSheet({ open, onClose, settings, update, voiceReady }: Props) {
+  const chosen = settings.voiceIds[settings.voice];
+  const pick = (id: string) => {
+    const next = { ...settings, voiceIds: { ...settings.voiceIds, [settings.voice]: id } };
+    update({ voiceIds: next.voiceIds });
+    void speak(HELLO[settings.lang], settings.lang, next);
+  };
   return (
     <Sheet open={open} onClose={onClose} title="Réglages">
       <h3>Voix du prof</h3>
@@ -55,13 +47,19 @@ export function SettingsSheet({ open, onClose, settings, update }: Props) {
         <div className="cell col">
           <Segmented label="Voix du prof" value={settings.voice} onChange={(v) => update({ voice: v })} options={[{ value: "femme", label: "Femme" }, { value: "homme", label: "Homme" }]} />
         </div>
-        <button type="button" className="cell" onClick={() => void speak(HELLO[settings.lang], L.tts, settings.voice)}>
-          <Volume2 size={20} className="tinted" />
-          <span className="cell-text">Écouter {teacherName(settings)}{voice && <small>{voice.name}</small>}</span>
-        </button>
+        {VOICES.filter((v) => v.gender === settings.voice).map((v) => (
+          <button type="button" key={v.id} className="cell" aria-pressed={chosen === v.id} onClick={() => pick(v.id)}>
+            <Volume2 size={20} className="tinted" />
+            <span className="cell-text">{v.label}</span>
+            {chosen === v.id && <Check size={20} className="tinted" />}
+          </button>
+        ))}
       </div>
-      {voice === null && <p className="footnote">Aucune voix en {L.name.toLowerCase()} dans ce navigateur. Ouvre l&apos;appli dans Microsoft Edge, il en fournit gratuitement.</p>}
-      {voice && !voice.exact && <p className="footnote">Ce navigateur n&apos;a pas de voix {sex} en {L.name.toLowerCase()} : j&apos;adapte la hauteur d&apos;une autre. Microsoft Edge a de vraies voix des deux genres.</p>}
+      <p className="footnote">
+        {voiceReady === false
+          ? "Les voix naturelles ne sont pas prêtes : c'est la voix du navigateur qui parle. Relance npm run setup si ça dure."
+          : `Touche une voix pour entendre ${teacherName(settings)}.`}
+      </p>
 
       <h3>Caractère</h3>
       <div className="group">
@@ -85,7 +83,7 @@ export function SettingsSheet({ open, onClose, settings, update }: Props) {
         </div>
       </div>
 
-      <h3>À voix haute</h3>
+      <h3>Pendant la leçon</h3>
       <div className="group">
         <div className="cell">
           <span className="cell-text">Lire les réponses</span>
@@ -94,6 +92,10 @@ export function SettingsSheet({ open, onClose, settings, update }: Props) {
         <div className="cell">
           <span className="cell-text">Expliquer mes erreurs en français<small>Lu avant la suite de la conversation</small></span>
           <Switch label="Expliquer mes erreurs en français" checked={settings.explainAloud} onChange={(v) => update({ explainAloud: v })} />
+        </div>
+        <div className="cell">
+          <span className="cell-text">Me faire répéter après une erreur<small>Tu redis la phrase corrigée avant de continuer</small></span>
+          <Switch label="Me faire répéter après une erreur" checked={settings.repeatAfterError} onChange={(v) => update({ repeatAfterError: v })} />
         </div>
       </div>
     </Sheet>

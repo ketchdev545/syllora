@@ -49,13 +49,13 @@ npm run dev
 
 Puis ouvre **http://localhost:3000**.
 
-`npm run dev` lance **les deux** : l'évaluateur Python (port 8000) et le site (port 3000). Ctrl+C arrête les deux. Au premier démarrage, l'évaluateur met 30 à 60 s à charger son modèle : le prof « échauffe son oreille » sous son nom. En attendant, la conversation marche déjà, mais sans notes de prononciation détaillées.
+`npm run dev` lance l'évaluateur (port 8000), la voix du prof (port 8001) et le site (port 3000). Ctrl+C arrête tout. Au premier démarrage, l'évaluateur met 30 à 60 s à charger son modèle : le prof « échauffe son oreille » sous son nom. En attendant, la conversation marche déjà, mais sans notes de prononciation détaillées.
 
-## Mettre à jour depuis la version 1
+## Mettre à jour depuis une version précédente
 
 1. Arrête l'appli (Ctrl+C).
 2. Dézippe par-dessus l'ancien dossier et accepte de remplacer les fichiers. Ta clé (`.env.local`) et l'environnement Python sont conservés.
-3. Lance `npm run setup`, puis `npm run dev`. Les modèles ne sont pas retéléchargés.
+3. Lance `npm run setup`, puis `npm run dev`. Seules les nouvelles voix sont téléchargées (130 Mo).
 
 ## Les 5 onglets
 
@@ -71,7 +71,12 @@ Puis ouvre **http://localhost:3000**.
 
 **Micro :** appuie une fois, parle, appuie pour envoyer. Ou maintiens le bouton (ou la barre d'espace) et relâche. L'onde doit bouger quand tu parles.
 
-**Voix homme ou femme :** dans les réglages. Ce sont les voix du navigateur, gratuites. **Edge** a des voix naturelles des deux genres. Si le genre demandé manque, l'appli te le dit et adapte la hauteur d'une autre voix.
+**Voix du prof :** 5 voix de femme et 5 d'homme, dans les réglages. Elles sont calculées sur ton PC (moteur Supertonic 3), sans compte ni limite, et marchent dans n'importe quel navigateur. Dans une explication en français, les mots étrangers sont lus avec leur vrai accent.
+Trop lent ? Mets `PRONONCIA_VOIX_QUALITE=5` dans `.env.local`. Encore plus soigné ? `12`.
+
+**Après une erreur :** le prof explique, donne une astuce, puis te fait redire la phrase (3 essais, bouton « Passer »). Ça se coupe dans les réglages.
+
+**Ajouter tes propres répliques :** ouvre `lib/piques.ts`. Une ligne, une réplique. Celles déjà sorties ne reviennent pas tant qu'il en reste d'autres.
 
 ## Commandes utiles
 
@@ -91,7 +96,8 @@ Puis ouvre **http://localhost:3000**.
 | « Clé Groq absente » | La clé n'est pas dans `.env.local`, ou tu n'as pas relancé `npm run dev` après l'avoir ajoutée. |
 | « Le modèle … n'est plus disponible » | Groq a retiré ce modèle : remplace `GROQ_CHAT_MODEL` dans `.env.local` par un modèle de https://console.groq.com/docs/models |
 | Le prof « échauffe son oreille » sans fin | Regarde les lignes `[api]` dans le terminal et envoie-les pour qu'on corrige. |
-| « Micro inaccessible » | Autorise le micro dans le navigateur (icône à gauche de l'adresse). Utilise bien `localhost` et pas une adresse IP. |
+| La voix redevient robotique | Les voix locales ne tournent pas, le navigateur a pris le relais. Regarde les lignes `[voix]` du terminal et relance `npm run setup`. |
+| « Le navigateur bloque le micro » | Autorise le micro dans le navigateur (icône à gauche de l'adresse). Utilise bien `localhost` et pas une adresse IP. |
 | Analyse lente | Mets `PRONONCIA_QUANTIZE=1` dans `.env.local` pour un modèle allégé, environ 2× plus rapide. |
 
 ## Structure

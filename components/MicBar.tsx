@@ -1,7 +1,7 @@
 "use client";
 import { ArrowUp, Mic, X } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type RefObject } from "react";
 import { stopSpeaking } from "@/lib/tts";
 import { useRecorder } from "@/lib/useRecorder";
 import { ErrorNote, spring } from "./ui";
@@ -11,16 +11,9 @@ const MAX_SECONDS = 60;
 const HOLD_MS = 450;
 
 /** Onde vocale en direct : confirme que le micro entend bien. */
-function Wave({ stream }: { stream: MediaStream }) {
+function Wave({ level }: { level: RefObject<number> }) {
   const box = useRef<HTMLDivElement>(null);
   useEffect(() => {
-    const ctx = new AudioContext();
-    const src = ctx.createMediaStreamSource(stream);
-    const an = ctx.createAnalyser();
-    an.fftSize = 512;
-    src.connect(an);
-    void ctx.resume();
-    const data = new Uint8Array(an.fftSize);
     const levels: number[] = new Array(BARS).fill(0);
     let raf = 0;
     let last = 0;
@@ -28,20 +21,14 @@ function Wave({ stream }: { stream: MediaStream }) {
       raf = requestAnimationFrame(tick);
       if (t - last < 55) return;
       last = t;
-      an.getByteTimeDomainData(data);
-      let sum = 0;
-      for (const v of data) sum += ((v - 128) / 128) ** 2;
-      levels.push(Math.min(1, Math.sqrt(sum / data.length) * 5));
+      levels.push(level.current);
       levels.shift();
       const kids = box.current?.children;
       if (kids) levels.forEach((l, i) => ((kids[i] as HTMLElement).style.transform = `scaleY(${0.1 + l * 0.9})`));
     };
     raf = requestAnimationFrame(tick);
-    return () => {
-      cancelAnimationFrame(raf);
-      void ctx.close();
-    };
-  }, [stream]);
+    return () => cancelAnimationFrame(raf);
+  }, [level]);
   return (
     <div className="wave" ref={box} aria-hidden="true">
       {Array.from({ length: BARS }, (_, i) => (
@@ -61,7 +48,7 @@ interface Props {
 
 /** Appuie une fois pour parler, une fois pour envoyer. Ou maintiens, puis relâche. */
 export default function MicBar({ onAudio, disabled, hint = "Appuie pour parler", active }: Props) {
-  const { recording, stream, error, start, stop, cancel, elapsed } = useRecorder();
+  const { recording, level, error, start, stop, cancel, elapsed } = useRecorder();
   const [secs, setSecs] = useState(0);
   const send = useRef(onAudio);
   send.current = onAudio;
@@ -134,12 +121,12 @@ export default function MicBar({ onAudio, disabled, hint = "Appuie pour parler",
       <ErrorNote>{error}</ErrorNote>
       <div className={`mic-bar ${recording ? "is-rec" : ""}`}>
         <AnimatePresence initial={false} mode="popLayout">
-          {recording && stream ? (
+          {recording ? (
             <motion.div key="live" className="mic-live" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}>
               <button type="button" className="icon-btn" onClick={cancel} aria-label="Annuler l'enregistrement">
                 <X size={20} />
               </button>
-              <Wave stream={stream} />
+              <Wave level={level} />
               <span className="mic-time">0:{String(Math.min(59, Math.floor(secs))).padStart(2, "0")}</span>
             </motion.div>
           ) : (

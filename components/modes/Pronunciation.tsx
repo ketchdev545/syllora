@@ -2,16 +2,16 @@
 import { ArrowRight, AudioLines, Languages, RotateCcw, Turtle, Volume2 } from "lucide-react";
 import { motion } from "motion/react";
 import { useState } from "react";
-import { Pique, PronunciationView, Tip } from "@/components/Feedback";
+import { Pique, PronunciationView, Rich, Tip } from "@/components/Feedback";
 import MicBar from "@/components/MicBar";
 import { Busy, ErrorNote, Intro, spring } from "@/components/ui";
 import { askTeacher, evaluateAudio } from "@/lib/client";
-import { LANGS, type Settings } from "@/lib/languages";
+import type { Settings } from "@/lib/languages";
+import { choosePique, recentLines } from "@/lib/piques";
 import { speak } from "@/lib/tts";
 import type { Assessment, PronFeedbackReply, SentenceReply } from "@/lib/types";
 
 export default function Pronunciation({ settings, active }: { settings: Settings; active: boolean }) {
-  const L = LANGS[settings.lang];
   const [sentence, setSentence] = useState<SentenceReply | null>(null);
   const [previous, setPrevious] = useState<string[]>([]);
   const [focus, setFocus] = useState<string | null>(null);
@@ -31,7 +31,7 @@ export default function Pronunciation({ settings, active }: { settings: Settings
       setA(null);
       setFb(null);
       setShowTr(false);
-      if (settings.speakReplies) void speak(s.sentence, L.tts, settings.voice, 0.9);
+      if (settings.speakReplies) void speak(s.sentence, settings.lang, settings);
     } catch (e) {
       setError((e as Error).message);
     } finally {
@@ -54,9 +54,12 @@ export default function Pronunciation({ settings, active }: { settings: Settings
       setFocus(missed.size ? `les sons ${[...missed].slice(0, 4).join(", ")}` : null);
       if (res.summary_for_llm) {
         setBusy("Le verdict arrive");
-        const v = await askTeacher<PronFeedbackReply>("pronunciation_feedback", settings, { sentence: sentence.sentence, report: res.summary_for_llm });
+        const v = await askTeacher<PronFeedbackReply>("pronunciation_feedback", settings, { sentence: sentence.sentence, report: res.summary_for_llm, avoid: recentLines() });
+        const missedWord = [...res.words].sort((x, y) => x.accuracy - y.accuracy)[0];
+        const clean = (res.scores?.pronunciation ?? 0) >= 88;
+        v.pique = choosePique(v.pique, settings.severity, clean ? "parfait" : "prononciation", { lang: settings.lang, wrong: missedWord?.word });
         setFb(v);
-        if (settings.speakReplies && settings.explainAloud) void speak([v.pique, v.comment].filter(Boolean).join(" "), "fr-FR", settings.voice, 1);
+        if (settings.speakReplies && settings.explainAloud) void speak([v.pique, v.comment, v.tip].filter(Boolean).join(" "), "fr", settings);
       }
     } catch (e) {
       setError((e as Error).message);
@@ -78,8 +81,8 @@ export default function Pronunciation({ settings, active }: { settings: Settings
         <p className="target" lang={settings.lang}>{sentence.sentence}</p>
         {showTr && <p className="translation">{sentence.translation}</p>}
         <div className="turn-actions">
-          <button type="button" className="text-btn" onClick={() => void speak(sentence.sentence, L.tts, settings.voice)}><Volume2 size={16} /> Écouter</button>
-          <button type="button" className="text-btn" onClick={() => void speak(sentence.sentence, L.tts, settings.voice, 0.6)}><Turtle size={16} /> Lentement</button>
+          <button type="button" className="text-btn" onClick={() => void speak(sentence.sentence, settings.lang, settings)}><Volume2 size={16} /> Écouter</button>
+          <button type="button" className="text-btn" onClick={() => void speak(sentence.sentence, settings.lang, settings, 0.7)}><Turtle size={16} /> Lentement</button>
           <button type="button" className="text-btn" aria-expanded={showTr} onClick={() => setShowTr(!showTr)}><Languages size={16} /> {showTr ? "Masquer" : "Traduire"}</button>
         </div>
         <p className="muted small">{sentence.focus}</p>
@@ -96,9 +99,9 @@ export default function Pronunciation({ settings, active }: { settings: Settings
           )}
           {fb && (
             <div className="verdict">
-              <Pique text={fb.pique} />
-              <p>{fb.comment}</p>
-              {fb.tip && <Tip>{fb.tip}</Tip>}
+              <Pique text={fb.pique} lang={settings.lang} />
+              <p><Rich text={fb.comment} lang={settings.lang} /></p>
+              {fb.tip && <Tip><Rich text={fb.tip} lang={settings.lang} /></Tip>}
             </div>
           )}
         </section>
