@@ -1,83 +1,110 @@
-# Lucia · cours de langues à l'oral
+# Coach de langues : un prof IA qui ne laisse rien passer
 
-Néerlandais, italien, anglais. Lucia est une professeure IA qui parle avec toi : elle explique en français, lit les phrases à voix haute, **t'écoute pendant que tu répètes**, et **t'interrompt dès qu'un mot accroche** pour te le faire redire.
+Une appli web pour apprendre **l'italien, le néerlandais, l'anglais, l'allemand ou le français** avec un prof IA exigeant (et drôle si tu le règles en « Moqueur »). Elle est construite en trois parties :
 
-Aucun compte, aucune base de données : chaque session repart de zéro.
+- **Site (Next.js)** : conversation, prononciation, dictée, grammaire et vocabulaire.
+- **Évaluateur de prononciation (Python, sur ton PC)** : note chaque mot et chaque son « comme un natif ».
+- **Groq** : le cerveau du prof (modèle `openai/gpt-oss-120b`) et la transcription de ta voix (Whisper).
 
-## Démarrage
+Pas de base de données, pas de compte. Tes réglages restent dans ton navigateur.
 
-1. Crée une clé API gratuite sur https://console.groq.com/keys (pas de carte bancaire).
-2. Installe et configure :
+---
 
-```bash
-npm install
-cp .env.example .env.local   # puis colle ta clé dans GROQ_API_KEY
+## Installation (une seule fois)
+
+Il te faut :
+
+- **Node.js 20 ou plus récent** : https://nodejs.org
+- **Python 3.12** : https://www.python.org/downloads/ (coche « Add python.exe to PATH »). `py` suffit, le script le trouve tout seul.
+- **Une clé Groq** : https://console.groq.com/keys
+
+Dans PowerShell, dans le dossier du projet :
+
+```powershell
+npm run setup
+```
+
+Cette commande fait tout, dans l'ordre :
+
+1. crée `.env.local` ;
+2. installe les paquets Node ;
+3. trouve Python ;
+4. crée un environnement Python isolé dans `backend\.venv` ;
+5. installe torch (version CPU), puis le reste ;
+6. télécharge le modèle de phonèmes (environ 1,3 Go) et vérifie tout.
+
+Compte 10 à 20 minutes la première fois, selon ta connexion.
+
+Ouvre ensuite **`.env.local`** et colle ta clé :
+
+```
+GROQ_API_KEY=gsk_...ta_clé...
+```
+
+## Lancer
+
+```powershell
 npm run dev
 ```
 
-3. Ouvre http://localhost:3000 dans **Chrome, Edge ou Safari** et autorise le micro.
+Puis ouvre **http://localhost:3000**.
 
-Le micro ne fonctionne que sur `localhost` ou en HTTPS. Pour tester sur ton téléphone, déploie sur Vercel (HTTPS automatique) en ajoutant `GROQ_API_KEY` dans les variables d'environnement.
+`npm run dev` lance **les deux** : l'évaluateur Python (port 8000) et le site (port 3000). Ctrl+C arrête les deux. Au premier démarrage, l'évaluateur met 30 à 60 s à charger son modèle : le prof « échauffe son oreille » sous son nom. En attendant, la conversation marche déjà, mais sans notes de prononciation détaillées.
 
-## Comment se passe un cours
+## Mettre à jour depuis la version 1
 
-1. Tu choisis une langue, tu touches **Commencer le cours**.
-2. Lucia explique et lit une phrase, puis ouvre le micro toute seule : l'onde du bouton vibre avec ta voix.
-3. Tu répètes. Les mots de la phrase se colorent en direct pendant que tu parles.
-4. Si un mot est faux **et que tu as continué**, Lucia t'arrête (« Attends, attends. »), lit le mot lentement, et tu le répètes seul.
-5. Mot réussi : elle te fait redire la phrase entière. Trois essais ratés : elle te donne un conseil d'articulation précis (via le modèle) puis reprend.
-6. Phrase réussie : elle passe à la suite.
+1. Arrête l'appli (Ctrl+C).
+2. Dézippe par-dessus l'ancien dossier et accepte de remplacer les fichiers. Ta clé (`.env.local`) et l'environnement Python sont conservés.
+3. Lance `npm run setup`, puis `npm run dev`. Les modèles ne sont pas retéléchargés.
 
-Tu peux à tout moment toucher le bouton pour couper Lucia et répondre, taper au clavier, toucher un mot pour l'entendre seul, ou « Poser une question à Lucia » quand elle attend une répétition.
+## Les 5 onglets
 
-## Comment ça marche
+| Onglet | Ce qui se passe |
+|---|---|
+| **Parler** | Le prof lance un sujet au hasard. Chaque phrase est corrigée et expliquée en français. « Explique-moi mieux » détaille la règle avec des exemples. |
+| **Prononcer** | Une phrase à lire, une note par mot et par son, le geste à corriger. |
+| **Dictée** | Le prof lit, tu écris, correction mot à mot. |
+| **Exercices** | QCM, trous et traductions qui ciblent tes erreurs de la session. |
+| **Traduire** | Du français vers la langue apprise ou l'inverse, à l'écrit ou à la voix. |
 
-| Étape | Technologie | Coût |
-|---|---|---|
-| Écoute en direct pendant une répétition | Reconnaissance vocale du navigateur (`SpeechRecognition`), comparaison locale mot à mot dans `app/lib/compare.ts` | gratuit |
-| Voix vers texte (conversation libre) | Whisper (`whisper-large-v3-turbo`) via l'API Groq, `app/api/transcribe/route.ts` | gratuit, avec quotas |
-| Professeure | Llama (`llama-3.3-70b-versatile`) via l'API Groq, `app/api/chat/route.ts` | gratuit, avec quotas |
-| Texte vers voix | `speechSynthesis` du navigateur (voix féminine privilégiée quand elle existe) | gratuit |
+**Poser une question en français :** dans « Parler », choisis « Question en français » puis demande par exemple « comment on dit j'ai faim ? ». Au clavier, écris directement en français.
 
-La clé API reste côté serveur. Les interruptions, les reprises de mot et la vérification des répétitions se font **dans le navigateur, sans appel API** : c'est ce qui les rend instantanées.
+**Micro :** appuie une fois, parle, appuie pour envoyer. Ou maintiens le bouton (ou la barre d'espace) et relâche. L'onde doit bouger quand tu parles.
 
-## Réglages (icône ⋯)
+**Voix homme ou femme :** dans les réglages. Ce sont les voix du navigateur, gratuites. **Edge** a des voix naturelles des deux genres. Si le genre demandé manque, l'appli te le dit et adapte la hauteur d'une autre voix.
 
-- Langue du cours (recommence la session)
-- Lucia peut m'interrompre en direct
-- Écoute automatique (le micro s'ouvre quand elle a fini de parler)
-- Lucia lit les explications en français
+## Commandes utiles
 
-## Limites à connaître
+| Commande | Rôle |
+|---|---|
+| `npm run setup` | Installe ou répare tout (relançable sans risque). |
+| `npm run setup -- --sans-modeles` | Installe sans télécharger les modèles maintenant. |
+| `npm run dev` | Lance le site et l'évaluateur. |
+| `npm run dev:api` | Lance seulement l'évaluateur. |
+| `npm run test:api` | Lance les tests de l'évaluateur Python. |
 
-- **Les interruptions en direct demandent Chrome, Edge ou Safari.** Sur Firefox, Lucia corrige après chaque phrase au lieu d'interrompre.
-- **Sur iPhone / Safari**, la reconnaissance en direct fonctionne mais l'onde est simulée pendant les répétitions (le micro est occupé par la reconnaissance). Si l'écoute automatique est refusée par Safari, touche le bouton.
-- **La correction de prononciation reste approximative.** Le navigateur transcrit ce qu'il comprend et corrige souvent une mauvaise articulation sans le dire. Lucia repère les mots clairement faux, pas les nuances. Pour un score phonème par phonème, il faudrait un service dédié (Azure Pronunciation Assessment).
-- **Voix.** La qualité dépend des voix installées sur ton appareil. Un message t'avertit si aucune voix de la langue choisie n'est détectée.
-- **Quotas gratuits.** Groq limite les requêtes par minute et par jour. En cas de dépassement, l'app affiche un message. `app/lib/rate-limit.ts` est un garde-fou simple, pas une vraie protection anti-abus.
-- **Le professeur est une IA** : vérifie ce qui te paraît étrange.
+## Problèmes fréquents
 
-## Personnaliser
-
-- **Le comportement de Lucia** (ton, pédagogie, prononciation figurée par langue) : `app/lib/prompt.ts`.
-- **Ajouter une langue** : `app/lib/languages.ts` (locales de voix et de reconnaissance, message d'accueil) et un bloc dans `app/lib/prompt.ts`.
-- **Sensibilité des interruptions** : `isClose()` et `liveCheck()` dans `app/lib/compare.ts` ; `tolerance` dans `evaluate()`.
-- **Style** : `app/globals.css` (variables en haut : papier, encre, rouge). Polices : Instrument Serif et Instrument Sans, installées via npm (rien n'est chargé depuis Internet).
-- **Modèles** : `GROQ_CHAT_MODEL` et `GROQ_STT_MODEL` dans `.env.local`.
+| Symptôme | Solution |
+|---|---|
+| « Python 3.10+ introuvable » | Installe Python 3.12 en cochant « Add to PATH », puis relance `npm run setup`. |
+| « Clé Groq absente » | La clé n'est pas dans `.env.local`, ou tu n'as pas relancé `npm run dev` après l'avoir ajoutée. |
+| « Le modèle … n'est plus disponible » | Groq a retiré ce modèle : remplace `GROQ_CHAT_MODEL` dans `.env.local` par un modèle de https://console.groq.com/docs/models |
+| Le prof « échauffe son oreille » sans fin | Regarde les lignes `[api]` dans le terminal et envoie-les pour qu'on corrige. |
+| « Micro inaccessible » | Autorise le micro dans le navigateur (icône à gauche de l'adresse). Utilise bien `localhost` et pas une adresse IP. |
+| Analyse lente | Mets `PRONONCIA_QUANTIZE=1` dans `.env.local` pour un modèle allégé, environ 2× plus rapide. |
 
 ## Structure
 
 ```
-app/
-  page.tsx                  accueil, cours, écoute, interruptions, réglages
-  layout.tsx, globals.css
-  components/               Wave (onde qui vibre), Pron (prononciation), Icons
-  lib/languages.ts          langues, voix, messages d'accueil
-  lib/compare.ts            comparaison mot à mot et détection en direct
-  lib/speech.ts             voix de Lucia, reconnaissance vocale
-  lib/lesson.ts             types et nettoyage de la réponse du modèle
-  lib/prompt.ts             prompt système de Lucia, par langue
-  lib/rate-limit.ts         limiteur par IP
-  api/chat/route.ts         conversation avec Lucia
-  api/transcribe/route.ts   transcription audio
+app/                 pages et routes API Next.js
+  api/teacher        le prof (Groq) : conversation, phrases, corrections, exercices
+  api/evaluate       envoie ta voix à l'évaluateur (secours : transcription Groq seule)
+  api/health         état du prof et de l'évaluateur
+components/          micro, affichage des notes, les 5 onglets
+lib/prompts.ts       personnalité du prof, règles, niveaux de sévérité  ← à personnaliser
+backend/             évaluateur de prononciation Python (voir backend/README.md)
+scripts/             setup.mjs (installation) et dev.mjs (lancement)
 ```
+
+Pour rendre l'évaluateur encore plus juste, étalonne-le sur des enregistrements de natifs (Common Voice). Toutes les explications sont dans `backend/README.md`, section 5.

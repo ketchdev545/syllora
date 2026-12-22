@@ -1,0 +1,25 @@
+# Cœur
+numpy>=1.24
+scipy>=1.10
+phonemizer>=3.2
+espeakng-loader>=0.2      # espeak-ng embarqué (évite de l'installer à la main, Windows compris)
+praat-parselmouth>=0.4.3
+av>=12                    # décodage audio (webm/opus du navigateur, mp3, wav…)
+
+# Modèle de phonèmes (CPU) — installe torch CPU d'abord, voir README
+torch>=2.2
+transformers>=4.40
+huggingface_hub>=0.23
+
+# Transcription : Whisper via Groq (httpx). Pour un Whisper 100 % local,
+# installe aussi faster-whisper et mets PRONONCIA_ASR=local
+httpx>=0.27
+
+# API
+fastapi>=0.110
+uvicorn[standard]>=0.29
+python-multipart>=0.0.9
+
+# Tests
+pytest>=8
+httpx>=0.27

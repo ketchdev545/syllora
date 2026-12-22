@@ -1,0 +1,24 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "prononcia"
+version = "1.0.0"
+description = "Évaluateur de prononciation open source (fr, en, it, de, nl) inspiré d'Azure Pronunciation Assessment"
+requires-python = ">=3.10"
+dependencies = [
+  "numpy>=1.24", "scipy>=1.10", "phonemizer>=3.2", "espeakng-loader>=0.2",
+  "praat-parselmouth>=0.4.3", "av>=12", "torch>=2.2", "transformers>=4.40",
+  "huggingface_hub>=0.23", "httpx>=0.27", "fastapi>=0.110",
+  "uvicorn[standard]>=0.29", "python-multipart>=0.0.9",
+]
+
+[project.scripts]
+prononcia = "prononcia.__main__:main"
+
+[tool.setuptools.packages.find]
+include = ["prononcia*"]
+
+[tool.setuptools.package-data]
+"prononcia.data" = ["*.json", "calibration/*.json"]

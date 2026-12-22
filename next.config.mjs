@@ -1,6 +1,3 @@
 /** @type {import('next').NextConfig} */
-const nextConfig = {
-  reactStrictMode: true,
-};
-
+const nextConfig = { agentRules: false, devIndicators: false };
 export default nextConfig;

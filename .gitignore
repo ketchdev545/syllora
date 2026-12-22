@@ -1,9 +1,8 @@
-node_modules
-.next
-out
-.env
+node_modules/
+.next/
 .env.local
-.env.*.local
+backend/.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
 next-env.d.ts
-*.tsbuildinfo
-.DS_Store
